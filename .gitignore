@@ -1,0 +1,42 @@
+# Android / Gradle build products
+.gradle/
+**/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local Android SDK, JDK and Gradle bootstrap files
+.android-sdk/
+.tools/
+local.properties
+
+# IDE and operating-system files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Signing keys and local secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+
+# Device captures and one-off layout diagnostics
+/apps-grid-check.png
+/bottom-anchored-check.png
+/duration-position-check.png
+/player-home-check.png
+/player-home-rounding-check.png
+/v30-player-home-check.png
+/v30-player-home-v2.png
+/captures/
+
+# Logs and temporary editor files
+*.log
+*.tmp
+*.swp
+*~

@@ -1,5 +1,6 @@
 package com.junuh.v30playerhome;
 
+import android.annotation.SuppressLint;
 import android.app.*;
 import android.app.role.RoleManager;
 import android.content.*;
@@ -69,6 +70,7 @@ public class LauncherActivity extends Activity {
     private final BroadcastReceiver mediaReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { refreshMedia(); }
     };
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setStatusBarColor(Color.BLACK);
@@ -100,6 +102,7 @@ public class LauncherActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(24), dp(12), dp(24), dp(18));
         root.setBackgroundColor(Color.BLACK);
+        applySystemBarInsets(root, 24, 12, 24, 18);
 
         Space gap = new Space(this); root.addView(gap, new LinearLayout.LayoutParams(1, dp(12)));
         coverView = new SquareAlbumArtView(this); coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -142,7 +145,7 @@ public class LauncherActivity extends Activity {
         elapsedView = text("0:00", 12, MUTED);
         durationView = text("0:00", 12, MUTED);
         durationView.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        seekBar = new SeekBar(this); seekBar.setProgressDrawable(getDrawable(R.drawable.seek_track)); seekBar.setThumb(getDrawable(R.drawable.seek_thumb_transparent)); seekBar.setThumbOffset(0); seekBar.setPadding(0, 0, 0, 0); seekBar.setMinHeight(dp(4)); seekBar.setMaxHeight(dp(4));
+        seekBar = new SeekBar(this); seekBar.setProgressDrawable(getDrawable(R.drawable.seek_track)); seekBar.setThumb(getDrawable(R.drawable.seek_thumb_transparent)); seekBar.setThumbOffset(0); seekBar.setPadding(0, 0, 0, 0);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar bar, int p, boolean fromUser) { if (fromUser) elapsedView.setText(time(p)); }
             public void onStartTrackingTouch(SeekBar bar) { }
@@ -239,6 +242,21 @@ public class LauncherActivity extends Activity {
         catch (PackageManager.NameNotFoundException ignored) { return packageName; }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private void applySystemBarInsets(View root, int leftDp, int topDp, int rightDp, int bottomDp) {
+        // Android 15 enforces edge-to-edge for targetSdk 35. Keep the player clear
+        // of status/navigation bars while preserving the original visual padding.
+        if (Build.VERSION.SDK_INT < 35) return;
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(
+                dp(leftDp) + insets.getSystemWindowInsetLeft(),
+                dp(topDp) + insets.getSystemWindowInsetTop(),
+                dp(rightDp) + insets.getSystemWindowInsetRight(),
+                dp(bottomDp) + insets.getSystemWindowInsetBottom()
+            );
+            return insets;
+        });
+        root.requestApplyInsets();
+    }
 
     private void refreshMedia() {
         try {
@@ -452,9 +470,9 @@ public class LauncherActivity extends Activity {
             String packageName = app.activityInfo.packageName;
             if (!packageName.equals(getPackageName()) && !(hideGboard && "com.google.android.inputmethod.latin".equals(packageName))) usable.add(app);
         }
-        usable.sort((a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+        Collections.sort(usable, (a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
 
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20), dp(10), dp(20), dp(18)); root.setBackgroundColor(Color.BLACK);
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20), dp(10), dp(20), dp(18)); root.setBackgroundColor(Color.BLACK); applySystemBarInsets(root, 20, 10, 20, 18);
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading = text("Apps", 25, TEXT); heading.setLetterSpacing(.03f);
         ImageButton close = new ImageButton(this); close.setImageResource(R.drawable.close_24); close.setScaleType(ImageView.ScaleType.CENTER_INSIDE); close.setPadding(dp(13), dp(13), dp(13), dp(13)); close.setBackgroundColor(Color.TRANSPARENT); close.setContentDescription("닫기"); close.setOnClickListener(v -> showHome());
@@ -526,7 +544,7 @@ public class LauncherActivity extends Activity {
         List<ResolveInfo> allApps = getPackageManager().queryIntentActivities(launcherIntent, 0);
         ArrayList<ResolveInfo> candidates = new ArrayList<>();
         for (ResolveInfo app : allApps) if (!getPackageName().equals(app.activityInfo.packageName)) candidates.add(app);
-        candidates.sort((a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+        Collections.sort(candidates, (a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
         String[] labels = new String[candidates.size()];
         String current = left ? leftShortcutPackage() : rightShortcutPackage();
         int checked = -1;
@@ -553,7 +571,7 @@ public class LauncherActivity extends Activity {
         List<ResolveInfo> allApps = getPackageManager().queryIntentActivities(launcherIntent, 0);
         ArrayList<ResolveInfo> candidates = new ArrayList<>();
         for (ResolveInfo app : allApps) if (!getPackageName().equals(app.activityInfo.packageName)) candidates.add(app);
-        candidates.sort((a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+        Collections.sort(candidates, (a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
 
         String[] labels = new String[candidates.size()];
         boolean[] checked = new boolean[candidates.size()];
@@ -590,8 +608,7 @@ public class LauncherActivity extends Activity {
     private void changeHomeLauncher() {
         if (!isPlayerHome()) { requestHomeRole(); return; }
         // Android does not let an app silently relinquish HOME. This opens the system selector.
-        try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
-        catch (ActivityNotFoundException ignored) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        openHomeSettings();
     }
     private void showCustomization() {
         String corner = cornerLabel(preferences.getFloat("cover_corner", 18f));
@@ -632,6 +649,17 @@ public class LauncherActivity extends Activity {
     }
     private void rebuildHome() { homeView = buildHome(); setContentView(homeView); refreshMedia(); }
     private void requestHomeRole() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { RoleManager manager = getSystemService(RoleManager.class); if (manager != null && manager.isRoleAvailable(RoleManager.ROLE_HOME) && !manager.isRoleHeld(RoleManager.ROLE_HOME)) startActivityForResult(manager.createRequestRoleIntent(RoleManager.ROLE_HOME), 6); }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            RoleManager manager = getSystemService(RoleManager.class);
+            if (manager != null && manager.isRoleAvailable(RoleManager.ROLE_HOME) && !manager.isRoleHeld(RoleManager.ROLE_HOME)) {
+                startActivityForResult(manager.createRequestRoleIntent(RoleManager.ROLE_HOME), 6);
+                return;
+            }
+        }
+        openHomeSettings();
+    }
+    private void openHomeSettings() {
+        try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
+        catch (ActivityNotFoundException ignored) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
     }
 }

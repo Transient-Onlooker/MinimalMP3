@@ -6,7 +6,8 @@ android {
 
     defaultConfig {
         applicationId 'com.junuh.v30playerhome'
-        minSdk 29
+        // Android 6.0+: media sessions are available and the rounded-cover foreground API is supported.
+        minSdk 23
         targetSdk 35
         versionCode 1
         versionName '1.0.0'

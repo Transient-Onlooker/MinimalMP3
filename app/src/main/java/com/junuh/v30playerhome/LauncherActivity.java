@@ -30,6 +30,9 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity {
     private static final String SAMSUNG_MUSIC = "com.sec.android.app.music";
     private static final String SPOTIFY = "com.spotify.music";
+    private static final String PREF_MUSIC_APPS = "music_app_packages";
+    private static final String PREF_SHORTCUT_LEFT = "shortcut_left";
+    private static final String PREF_SHORTCUT_RIGHT = "shortcut_right";
     private static final int ACCENT = Color.rgb(155, 255, 178);
     private static final int TEXT = Color.rgb(238, 244, 239);
     private static final int MUTED = Color.rgb(152, 166, 156);
@@ -76,7 +79,9 @@ public class LauncherActivity extends Activity {
         sessionManager = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
         homeView = buildHome();
         setContentView(homeView);
-        registerReceiver(mediaReceiver, new IntentFilter(MediaNotificationListener.ACTION_MEDIA_CHANGED), RECEIVER_NOT_EXPORTED);
+        IntentFilter mediaFilter = new IntentFilter(MediaNotificationListener.ACTION_MEDIA_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(mediaReceiver, mediaFilter, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(mediaReceiver, mediaFilter);
         handler.post(ticker);
         refreshMedia();
     }
@@ -165,8 +170,10 @@ public class LauncherActivity extends Activity {
         root.addView(controls);
 
         LinearLayout bottom = new LinearLayout(this); bottom.setGravity(Gravity.CENTER); bottom.setWeightSum(4);
-        spotifyNav = navIconButton(appIcon(SPOTIFY, android.R.drawable.ic_media_play), "Spotify", v -> launchPackage(SPOTIFY));
-        samsungMusicNav = navIconButton(appIcon(SAMSUNG_MUSIC, android.R.drawable.ic_media_play), "Samsung Music", v -> launchPackage(SAMSUNG_MUSIC));
+        String leftShortcut = leftShortcutPackage();
+        String rightShortcut = rightShortcutPackage();
+        spotifyNav = shortcutNavButton(leftShortcut, true);
+        samsungMusicNav = shortcutNavButton(rightShortcut, false);
         bottom.addView(spotifyNav, navParams());
         bottom.addView(samsungMusicNav, navParams());
         bottom.addView(navIconButton(getDrawable(R.drawable.apps_24), "Apps", v -> showApps()), navParams());
@@ -213,8 +220,23 @@ public class LauncherActivity extends Activity {
         box.addView(image, imageParams);
         return box;
     }
+    private View shortcutNavButton(String packageName, boolean left) {
+        if (packageName == null || packageName.isEmpty()) {
+            FrameLayout empty = new FrameLayout(this);
+            empty.setBackgroundResource(R.drawable.button_background);
+            empty.setContentDescription(left ? "왼쪽 바로가기 앱 선택" : "오른쪽 바로가기 앱 선택");
+            empty.setOnClickListener(v -> showShortcutAppPicker(left));
+            return empty;
+        }
+        return navIconButton(appIcon(packageName, android.R.drawable.ic_media_play), appLabel(packageName), v -> launchPackage(packageName));
+    }
     private android.graphics.drawable.Drawable appIcon(String packageName, int fallback) {
         try { return getPackageManager().getApplicationIcon(packageName); } catch (PackageManager.NameNotFoundException ignored) { return getDrawable(fallback); }
+    }
+    private String appLabel(String packageName) {
+        if (packageName == null || packageName.isEmpty()) return "비어 있음";
+        try { return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(packageName, 0)).toString(); }
+        catch (PackageManager.NameNotFoundException ignored) { return packageName; }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
@@ -250,16 +272,16 @@ public class LauncherActivity extends Activity {
     private MediaController selectSession(List<MediaController> sessions) {
         if (sessions == null || sessions.isEmpty()) return null;
         MediaController pausedTrack = null;
+        Set<String> selectedApps = selectedMusicPackages();
         for (MediaController c : sessions) {
+            if (!selectedApps.contains(c.getPackageName())) continue;
             PlaybackState s = c.getPlaybackState();
             int state = s == null ? PlaybackState.STATE_NONE : s.getState();
             MediaMetadata meta = c.getMetadata();
             String title = meta == null ? null : meta.getString(MediaMetadata.METADATA_KEY_TITLE);
             boolean hasTrack = title != null && !title.trim().isEmpty();
-            boolean preferred = SAMSUNG_MUSIC.equals(c.getPackageName()) || SPOTIFY.equals(c.getPackageName());
-            if (preferred && hasTrack && state == PlaybackState.STATE_PLAYING) return c;
             if (hasTrack && state == PlaybackState.STATE_PLAYING) return c;
-            if (preferred && hasTrack && state != PlaybackState.STATE_NONE && state != PlaybackState.STATE_STOPPED && pausedTrack == null) pausedTrack = c;
+            if (hasTrack && state != PlaybackState.STATE_NONE && state != PlaybackState.STATE_STOPPED && pausedTrack == null) pausedTrack = c;
         }
         // A paused, real track is still useful to display. An idle app session is not.
         return pausedTrack;
@@ -304,7 +326,7 @@ public class LauncherActivity extends Activity {
         return getContentResolver().openInputStream(uri);
     }
     private String time(long ms) { long seconds = Math.max(0, ms / 1000); return String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60); }
-    private void controlPlayPause() { if (currentController == null) { launchPackage(SAMSUNG_MUSIC); return; } if (playing) currentController.getTransportControls().pause(); else currentController.getTransportControls().play(); handler.postDelayed(this::refreshMedia, 250); }
+    private void controlPlayPause() { if (currentController == null) { launchPackage(defaultMusicPackage()); return; } if (playing) currentController.getTransportControls().pause(); else currentController.getTransportControls().play(); handler.postDelayed(this::refreshMedia, 250); }
     private void controlPrevious() { sendMediaButton(KeyEvent.KEYCODE_MEDIA_PREVIOUS); }
     private void controlNext() { sendMediaButton(KeyEvent.KEYCODE_MEDIA_NEXT); }
     private void sendMediaButton(int keyCode) {
@@ -318,33 +340,37 @@ public class LauncherActivity extends Activity {
         if (customActions == null) return;
         String packageName = controller.getPackageName();
         boolean spotify = SPOTIFY.equals(packageName);
-        boolean samsungMusic = SAMSUNG_MUSIC.equals(packageName);
+        boolean selectedMusicApp = selectedMusicPackages().contains(packageName);
         // A paused session still owns the current track and its useful custom actions.
-        if (!spotify && !samsungMusic) { customActions.setVisibility(View.GONE); return; }
+        if (!selectedMusicApp) { customActions.setVisibility(View.GONE); return; }
 
         PlaybackState.CustomAction first;
         PlaybackState.CustomAction second;
         String firstLabel;
         String secondLabel;
         if (spotify) {
-            first = findCustomAction(controller, "컬렉션"); second = findCustomAction(controller, "라디오");
+            first = findCustomAction(controller, "컬렉션", "library"); second = findCustomAction(controller, "라디오", "radio");
             firstLabel = "Add to library"; secondLabel = "Start radio";
         } else {
-            first = findCustomAction(controller, "셔플"); second = findCustomAction(controller, "반복");
+            first = findCustomAction(controller, "셔플", "shuffle"); second = findCustomAction(controller, "반복", "repeat");
             firstLabel = "Shuffle"; secondLabel = "Repeat";
         }
+        // A half-populated pair is confusing: show special controls only if both actions exist.
+        if (first == null || second == null) { customActions.setVisibility(View.GONE); return; }
         int firstIcon = spotify ? (spotifyLiked ? R.drawable.check_circle_24 : R.drawable.add_circle_24) : (samsungShuffleEnabled ? R.drawable.shuffle_on_24 : R.drawable.shuffle_24);
         setCustomActionButton(firstCustomAction, first, firstIcon, firstLabel);
         int secondIcon = spotify ? R.drawable.playlist_play_24 : (samsungRepeatEnabled ? R.drawable.repeat_on_24 : R.drawable.repeat_24);
         setCustomActionButton(secondCustomAction, second, secondIcon, secondLabel);
-        customActions.setVisibility(first == null && second == null ? View.GONE : View.VISIBLE);
+        customActions.setVisibility(View.VISIBLE);
     }
-    private PlaybackState.CustomAction findCustomAction(MediaController controller, String namePart) {
+    private PlaybackState.CustomAction findCustomAction(MediaController controller, String... nameParts) {
         PlaybackState state = controller.getPlaybackState();
         if (state == null || state.getCustomActions() == null) return null;
         for (PlaybackState.CustomAction action : state.getCustomActions()) {
             CharSequence name = action.getName();
-            if (name != null && name.toString().contains(namePart)) return action;
+            if (name == null) continue;
+            String displayName = name.toString().toLowerCase(Locale.ROOT);
+            for (String part : nameParts) if (displayName.contains(part.toLowerCase(Locale.ROOT))) return action;
         }
         return null;
     }
@@ -388,8 +414,8 @@ public class LauncherActivity extends Activity {
     }
 
     private void updateNavigationHighlight(String activePackage) {
-        updateNavigationButton(spotifyNav, SPOTIFY.equals(activePackage));
-        updateNavigationButton(samsungMusicNav, SAMSUNG_MUSIC.equals(activePackage));
+        updateNavigationButton(spotifyNav, Objects.equals(leftShortcutPackage(), activePackage));
+        updateNavigationButton(samsungMusicNav, Objects.equals(rightShortcutPackage(), activePackage));
     }
     private void updateNavigationButton(View button, boolean active) {
         if (button == null) return;
@@ -398,8 +424,24 @@ public class LauncherActivity extends Activity {
 
     private void launchPackage(String pkg) { Intent i = getPackageManager().getLaunchIntentForPackage(pkg); if (i == null) { Toast.makeText(this, "앱을 찾을 수 없습니다", Toast.LENGTH_SHORT).show(); return; } startActivity(i); }
     private void launchCurrentMusicApp() {
-        launchPackage(currentController == null ? SAMSUNG_MUSIC : currentController.getPackageName());
+        launchPackage(currentController == null ? defaultMusicPackage() : currentController.getPackageName());
     }
+    private Set<String> selectedMusicPackages() {
+        Set<String> saved = preferences.getStringSet(PREF_MUSIC_APPS, null);
+        if (saved != null) return new HashSet<>(saved);
+        Set<String> defaults = new HashSet<>();
+        defaults.add(SPOTIFY); defaults.add(SAMSUNG_MUSIC);
+        return defaults;
+    }
+    private String defaultMusicPackage() {
+        Set<String> selected = selectedMusicPackages();
+        if (selected.contains(SAMSUNG_MUSIC)) return SAMSUNG_MUSIC;
+        if (selected.contains(SPOTIFY)) return SPOTIFY;
+        for (String packageName : selected) return packageName;
+        return SAMSUNG_MUSIC;
+    }
+    private String leftShortcutPackage() { return preferences.getString(PREF_SHORTCUT_LEFT, null); }
+    private String rightShortcutPackage() { return preferences.getString(PREF_SHORTCUT_RIGHT, null); }
     private void showApps() {
         if (showingApps) return;
         Intent intent = new Intent(Intent.ACTION_MAIN); intent.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -462,13 +504,79 @@ public class LauncherActivity extends Activity {
     }
     private void showSettings() {
         String homeAction = isPlayerHome() ? "기본 런처로 되돌리기" : "Player Home을 기본 런처로 사용";
-        String[] options = { homeAction, "화면 커스터마이징", "현재 곡 표시 권한 (알림 접근)", "Android 시스템 설정" };
+        String[] options = { homeAction, "하단 바로가기 설정", "음악 앱 선택", "화면 커스터마이징", "현재 곡 표시 권한 (알림 접근)", "Android 시스템 설정" };
         new AlertDialog.Builder(this).setTitle("V30 Player Home").setItems(options, (d, which) -> {
             if (which == 0) changeHomeLauncher();
-            else if (which == 1) showCustomization();
-            else if (which == 2) startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+            else if (which == 1) showShortcutSettings();
+            else if (which == 2) showMusicAppPicker();
+            else if (which == 3) showCustomization();
+            else if (which == 4) startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
             else startActivity(new Intent(Settings.ACTION_SETTINGS));
         }).setNegativeButton("닫기", null).show();
+    }
+    private void showShortcutSettings() {
+        String[] options = {
+            "왼쪽 바로가기 · " + appLabel(leftShortcutPackage()),
+            "오른쪽 바로가기 · " + appLabel(rightShortcutPackage())
+        };
+        new AlertDialog.Builder(this).setTitle("하단 바로가기 설정").setItems(options, (d, which) -> showShortcutAppPicker(which == 0)).setNegativeButton("닫기", null).show();
+    }
+    private void showShortcutAppPicker(boolean left) {
+        Intent launcherIntent = new Intent(Intent.ACTION_MAIN); launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> allApps = getPackageManager().queryIntentActivities(launcherIntent, 0);
+        ArrayList<ResolveInfo> candidates = new ArrayList<>();
+        for (ResolveInfo app : allApps) if (!getPackageName().equals(app.activityInfo.packageName)) candidates.add(app);
+        candidates.sort((a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+        String[] labels = new String[candidates.size()];
+        String current = left ? leftShortcutPackage() : rightShortcutPackage();
+        int checked = -1;
+        for (int i = 0; i < candidates.size(); i++) {
+            labels[i] = candidates.get(i).loadLabel(getPackageManager()).toString();
+            if (Objects.equals(current, candidates.get(i).activityInfo.packageName)) checked = i;
+        }
+        new AlertDialog.Builder(this).setTitle(left ? "왼쪽 바로가기 앱" : "오른쪽 바로가기 앱")
+            .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                String packageName = candidates.get(which).activityInfo.packageName;
+                preferences.edit().putString(left ? PREF_SHORTCUT_LEFT : PREF_SHORTCUT_RIGHT, packageName).apply();
+                dialog.dismiss();
+                rebuildHome();
+            })
+            .setNeutralButton("비우기", (dialog, which) -> {
+                preferences.edit().remove(left ? PREF_SHORTCUT_LEFT : PREF_SHORTCUT_RIGHT).apply();
+                rebuildHome();
+            })
+            .setNegativeButton("취소", null)
+            .show();
+    }
+    private void showMusicAppPicker() {
+        Intent launcherIntent = new Intent(Intent.ACTION_MAIN); launcherIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> allApps = getPackageManager().queryIntentActivities(launcherIntent, 0);
+        ArrayList<ResolveInfo> candidates = new ArrayList<>();
+        for (ResolveInfo app : allApps) if (!getPackageName().equals(app.activityInfo.packageName)) candidates.add(app);
+        candidates.sort((a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
+
+        String[] labels = new String[candidates.size()];
+        boolean[] checked = new boolean[candidates.size()];
+        Set<String> selected = selectedMusicPackages();
+        for (int i = 0; i < candidates.size(); i++) {
+            ResolveInfo app = candidates.get(i);
+            labels[i] = app.loadLabel(getPackageManager()).toString();
+            checked[i] = selected.contains(app.activityInfo.packageName);
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("음악 앱 선택")
+            .setMultiChoiceItems(labels, checked, null)
+            .setPositiveButton("저장", (dialog, which) -> {
+                android.content.DialogInterface listDialog = dialog;
+                AlertDialog alert = (AlertDialog) listDialog;
+                ListView list = alert.getListView();
+                Set<String> next = new HashSet<>();
+                for (int i = 0; i < candidates.size(); i++) if (list.isItemChecked(i)) next.add(candidates.get(i).activityInfo.packageName);
+                preferences.edit().putStringSet(PREF_MUSIC_APPS, next).apply();
+                refreshMedia();
+            })
+            .setNegativeButton("취소", null)
+            .show();
     }
     private boolean isPlayerHome() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

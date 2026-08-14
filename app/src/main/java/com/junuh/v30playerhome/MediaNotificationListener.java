@@ -4,7 +4,7 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.content.Intent;
 
-/** Refreshes the home screen whenever Spotify or Samsung Music changes its notification. */
+/** Refreshes the home screen whenever an observed media app changes its notification. */
 public class MediaNotificationListener extends NotificationListenerService {
     public static final String ACTION_MEDIA_CHANGED = "com.junuh.v30playerhome.MEDIA_CHANGED";
 

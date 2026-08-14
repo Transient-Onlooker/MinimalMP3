@@ -31,6 +31,10 @@ import java.util.concurrent.Executors;
 public class LauncherActivity extends Activity {
     private static final String SAMSUNG_MUSIC = "com.sec.android.app.music";
     private static final String SPOTIFY = "com.spotify.music";
+    private static final String YOUTUBE_MUSIC = "com.google.android.apps.youtube.music";
+    private static final String MELON = "com.iloen.melon";
+    private static final String GENIE = "com.ktmusic.geniemusic";
+    private static final String BUGS = "com.neowiz.android.bugs";
     private static final String PREF_MUSIC_APPS = "music_app_packages";
     private static final String PREF_SHORTCUT_LEFT = "shortcut_left";
     private static final String PREF_SHORTCUT_RIGHT = "shortcut_right";
@@ -48,10 +52,12 @@ public class LauncherActivity extends Activity {
     private MediaController currentController;
     private long lastPosition, lastUpdate;
     private boolean playing;
-    private boolean samsungShuffleEnabled;
-    private boolean samsungRepeatEnabled;
+    private final Map<String, Boolean> shuffleEnabledByPackage = new HashMap<>();
+    private final Map<String, Boolean> repeatEnabledByPackage = new HashMap<>();
     private boolean spotifyLiked;
     private String spotifyTrackKey;
+    private boolean youtubeMusicLiked;
+    private String youtubeMusicTrackKey;
     private String displayedTitle;
     private String albumArtUri;
     private final ExecutorService albumArtExecutor = Executors.newSingleThreadExecutor();
@@ -120,6 +126,8 @@ public class LauncherActivity extends Activity {
         root.addView(flexibleGap, new LinearLayout.LayoutParams(1, 0, 1));
 
         titleView = new SmoothMarqueeTextView(this); titleView.setText("Ready to play"); titleView.setTextSize(24); titleView.setTextColor(TEXT); titleView.setGravity(Gravity.START | Gravity.BOTTOM); titleView.setFontFeatureSettings("tnum");
+        titleView.setContentDescription("현재 음악 앱 열기");
+        titleView.setOnClickListener(v -> launchCurrentMusicApp());
         artistView = text("", 15, MUTED); artistView.setGravity(Gravity.START | Gravity.TOP); artistView.setSingleLine(true); artistView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout trackText = new LinearLayout(this); trackText.setOrientation(LinearLayout.VERTICAL); trackText.setGravity(Gravity.CENTER_VERTICAL);
         trackText.addView(titleView, new LinearLayout.LayoutParams(-1, dp(36)));
@@ -268,6 +276,7 @@ public class LauncherActivity extends Activity {
             String title = meta == null ? null : meta.getString(MediaMetadata.METADATA_KEY_TITLE);
             String artist = meta == null ? null : meta.getString(MediaMetadata.METADATA_KEY_ARTIST);
             updateSpotifyTrack(selected, meta, title, artist);
+            updateYouTubeMusicTrack(selected, meta, title, artist);
             titleView.setTextColor(TEXT);
             updateTitle(title == null || title.isEmpty() ? "Playing audio" : title);
             artistView.setText(artist == null || artist.isEmpty() ? selected.getPackageName() : artist);
@@ -358,9 +367,10 @@ public class LauncherActivity extends Activity {
         if (customActions == null) return;
         String packageName = controller.getPackageName();
         boolean spotify = SPOTIFY.equals(packageName);
+        boolean youtubeMusic = YOUTUBE_MUSIC.equals(packageName);
         boolean selectedMusicApp = selectedMusicPackages().contains(packageName);
         // A paused session still owns the current track and its useful custom actions.
-        if (!selectedMusicApp) { customActions.setVisibility(View.GONE); return; }
+        if (!selectedMusicApp || !supportsCustomActions(packageName)) { customActions.setVisibility(View.GONE); return; }
 
         PlaybackState.CustomAction first;
         PlaybackState.CustomAction second;
@@ -369,17 +379,40 @@ public class LauncherActivity extends Activity {
         if (spotify) {
             first = findCustomAction(controller, "컬렉션", "library"); second = findCustomAction(controller, "라디오", "radio");
             firstLabel = "Add to library"; secondLabel = "Start radio";
+        } else if (youtubeMusic) {
+            first = findYouTubeMusicLikeAction(controller);
+            second = findCustomAction(controller, "반복", "repeat", "リピート");
+            firstLabel = "좋아요"; secondLabel = "반복";
         } else {
-            first = findCustomAction(controller, "셔플", "shuffle"); second = findCustomAction(controller, "반복", "repeat");
+            first = findCustomAction(controller, "셔플", "shuffle", "순서대로", "랜덤", "무작위");
+            second = findCustomAction(controller, "반복", "repeat", "리피트");
             firstLabel = "Shuffle"; secondLabel = "Repeat";
         }
         // A half-populated pair is confusing: show special controls only if both actions exist.
         if (first == null || second == null) { customActions.setVisibility(View.GONE); return; }
-        int firstIcon = spotify ? (spotifyLiked ? R.drawable.check_circle_24 : R.drawable.add_circle_24) : (samsungShuffleEnabled ? R.drawable.shuffle_on_24 : R.drawable.shuffle_24);
+        boolean shuffleEnabled = !spotify && !youtubeMusic
+            && resolveToggleState(first, shuffleEnabledByPackage.getOrDefault(packageName, false), true);
+        boolean repeatEnabled = !spotify
+            && resolveToggleState(second, repeatEnabledByPackage.getOrDefault(packageName, false), false);
+        if (!spotify && !youtubeMusic) shuffleEnabledByPackage.put(packageName, shuffleEnabled);
+        if (!spotify) repeatEnabledByPackage.put(packageName, repeatEnabled);
+        int firstIcon = spotify
+            ? (spotifyLiked ? R.drawable.check_circle_24 : R.drawable.add_circle_24)
+            : youtubeMusic
+                ? (youtubeMusicLiked ? R.drawable.favorite_24 : R.drawable.favorite_border_24)
+                : (shuffleEnabled ? R.drawable.shuffle_on_24 : R.drawable.shuffle_24);
         setCustomActionButton(firstCustomAction, first, firstIcon, firstLabel);
-        int secondIcon = spotify ? R.drawable.playlist_play_24 : (samsungRepeatEnabled ? R.drawable.repeat_on_24 : R.drawable.repeat_24);
+        int secondIcon = spotify ? R.drawable.playlist_play_24 : (repeatEnabled ? R.drawable.repeat_on_24 : R.drawable.repeat_24);
         setCustomActionButton(secondCustomAction, second, secondIcon, secondLabel);
         customActions.setVisibility(View.VISIBLE);
+    }
+    private boolean supportsCustomActions(String packageName) {
+        return SPOTIFY.equals(packageName)
+            || SAMSUNG_MUSIC.equals(packageName)
+            || YOUTUBE_MUSIC.equals(packageName)
+            || MELON.equals(packageName)
+            || GENIE.equals(packageName)
+            || BUGS.equals(packageName);
     }
     private PlaybackState.CustomAction findCustomAction(MediaController controller, String... nameParts) {
         PlaybackState state = controller.getPlaybackState();
@@ -392,19 +425,43 @@ public class LauncherActivity extends Activity {
         }
         return null;
     }
+    private PlaybackState.CustomAction findYouTubeMusicLikeAction(MediaController controller) {
+        PlaybackState state = controller.getPlaybackState();
+        if (state == null || state.getCustomActions() == null) return null;
+        for (PlaybackState.CustomAction action : state.getCustomActions()) {
+            CharSequence label = action.getName();
+            if (label == null) continue;
+            String name = label.toString().toLowerCase(Locale.ROOT);
+            if (name.contains("싫어요") || name.contains("dislike") || name.contains("thumbs down") || name.contains("低く評価")) continue;
+            if (name.contains("좋아요") || name.contains("like") || name.contains("thumbs up") || name.contains("高く評価")) return action;
+        }
+        return null;
+    }
     private void setCustomActionButton(ImageButton button, PlaybackState.CustomAction action, int icon, String description) {
         button.setImageResource(icon); button.setContentDescription(description); button.setTag(action); button.setEnabled(action != null); button.setAlpha(action == null ? .35f : 1f);
     }
     private void sendCurrentCustomAction(View button) {
         if (currentController == null || !(button.getTag() instanceof PlaybackState.CustomAction)) return;
         PlaybackState.CustomAction action = (PlaybackState.CustomAction) button.getTag();
-        currentController.getTransportControls().sendCustomAction(action.getAction(), null);
+        currentController.getTransportControls().sendCustomAction(action.getAction(), action.getExtras());
         if (SPOTIFY.equals(currentController.getPackageName()) && button == firstCustomAction) {
             spotifyLiked = !spotifyLiked;
             firstCustomAction.setImageResource(spotifyLiked ? R.drawable.check_circle_24 : R.drawable.add_circle_24);
         }
-        if (SAMSUNG_MUSIC.equals(currentController.getPackageName()) && button == firstCustomAction) samsungShuffleEnabled = !samsungShuffleEnabled;
-        if (SAMSUNG_MUSIC.equals(currentController.getPackageName()) && button == secondCustomAction) samsungRepeatEnabled = !samsungRepeatEnabled;
+        String packageName = currentController.getPackageName();
+        if (YOUTUBE_MUSIC.equals(packageName) && button == firstCustomAction) {
+            youtubeMusicLiked = !youtubeMusicLiked;
+            firstCustomAction.setImageResource(youtubeMusicLiked ? R.drawable.favorite_24 : R.drawable.favorite_border_24);
+        } else if (!SPOTIFY.equals(packageName) && !YOUTUBE_MUSIC.equals(packageName) && button == firstCustomAction) {
+            boolean enabled = !shuffleEnabledByPackage.getOrDefault(packageName, false);
+            shuffleEnabledByPackage.put(packageName, enabled);
+            firstCustomAction.setImageResource(enabled ? R.drawable.shuffle_on_24 : R.drawable.shuffle_24);
+        }
+        if (!SPOTIFY.equals(packageName) && button == secondCustomAction) {
+            boolean enabled = !repeatEnabledByPackage.getOrDefault(packageName, false);
+            repeatEnabledByPackage.put(packageName, enabled);
+            secondCustomAction.setImageResource(enabled ? R.drawable.repeat_on_24 : R.drawable.repeat_24);
+        }
         handler.postDelayed(this::refreshMedia, 300);
     }
     private void updateSpotifyTrack(MediaController controller, MediaMetadata meta, String title, String artist) {
@@ -424,6 +481,34 @@ public class LauncherActivity extends Activity {
             if (name != null && name.toString().contains("컬렉션") && (name.toString().contains("삭제") || name.toString().contains("제거"))) return true;
         }
         return false;
+    }
+    private void updateYouTubeMusicTrack(MediaController controller, MediaMetadata meta, String title, String artist) {
+        if (!YOUTUBE_MUSIC.equals(controller.getPackageName())) return;
+        String mediaId = meta == null ? null : meta.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
+        String key = mediaId == null || mediaId.isEmpty() ? String.valueOf(title) + "\u0000" + String.valueOf(artist) : mediaId;
+        if (!key.equals(youtubeMusicTrackKey)) {
+            youtubeMusicTrackKey = key;
+            PlaybackState.CustomAction like = findYouTubeMusicLikeAction(controller);
+            youtubeMusicLiked = actionMeansRemoval(like);
+        }
+    }
+    private boolean actionMeansRemoval(PlaybackState.CustomAction action) {
+        if (action == null || action.getName() == null) return false;
+        String name = action.getName().toString().toLowerCase(Locale.ROOT);
+        return name.contains("취소") || name.contains("제거") || name.contains("삭제")
+            || name.contains("unlike") || name.contains("remove") || name.contains("取り消");
+    }
+    private boolean resolveToggleState(PlaybackState.CustomAction action, boolean fallback, boolean shuffle) {
+        if (action == null || action.getName() == null) return fallback;
+        String name = action.getName().toString().toLowerCase(Locale.ROOT);
+        if (name.contains("off") || name.contains("해제") || name.contains("사용 안함")
+            || name.contains("꺼짐") || name.contains("끄기") || name.contains("オフ")
+            || (shuffle && name.contains("순서대로"))) return false;
+        if (name.contains("on") || name.contains("켜짐") || name.contains("켜기")
+            || name.contains("전체") || name.contains("모두") || name.contains("한 곡")
+            || name.contains("한곡") || name.contains("one") || name.contains("all")
+            || name.contains("オン") || (shuffle && (name.contains("랜덤") || name.contains("무작위")))) return true;
+        return fallback;
     }
     private void seekBy(long deltaMs) {
         if (currentController == null) return;
@@ -448,7 +533,12 @@ public class LauncherActivity extends Activity {
         Set<String> saved = preferences.getStringSet(PREF_MUSIC_APPS, null);
         if (saved != null) return new HashSet<>(saved);
         Set<String> defaults = new HashSet<>();
-        defaults.add(SPOTIFY); defaults.add(SAMSUNG_MUSIC);
+        defaults.add(SPOTIFY);
+        defaults.add(SAMSUNG_MUSIC);
+        defaults.add(YOUTUBE_MUSIC);
+        defaults.add(MELON);
+        defaults.add(GENIE);
+        defaults.add(BUGS);
         return defaults;
     }
     private String defaultMusicPackage() {

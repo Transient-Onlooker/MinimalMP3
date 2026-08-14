@@ -9,6 +9,8 @@ LG V30을 음악 플레이어처럼 쓰기 위한 Android 홈 런처입니다. �
 - 재생/일시정지, 이전/다음 곡, ±10초 탐색
 - Spotify 커스텀 동작: 라이브러리 추가·제거, 라디오 시작
 - Samsung Music 커스텀 동작: 셔플, 반복
+- Melon, Genie, Bugs 커스텀 동작: 셔플, 반복
+- YouTube Music 온라인 커스텀 동작: 좋아요, 반복
 - 현재 재생 앱 표시와 Spotify/Samsung Music 바로 실행
 - 전체 화면 Apps 서랍과 아래에서 올라오고 내려가는 전환 애니메이션
 - 기본 홈 런처 전환, 앨범 커버 라운딩·화면 유지·Gboard 표시 설정
@@ -53,3 +55,4 @@ app/build/outputs/apk/debug/app-debug.apk
 
 - Spotify가 미디어 세션에 제공하는 앨범 아트 크기에는 서비스 측 제한이 있을 수 있습니다.
 - 이 프로젝트는 Spotify 및 Samsung Music과 제휴하거나 보증 관계가 아닙니다.
+- 음악 앱별 MediaSession 특수 동작 실기기 조사 결과는 [docs/media-session-research.md](docs/media-session-research.md)에 기록합니다.

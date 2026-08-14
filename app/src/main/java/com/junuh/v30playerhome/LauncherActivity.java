@@ -119,7 +119,7 @@ public class LauncherActivity extends Activity {
         Space flexibleGap = new Space(this);
         root.addView(flexibleGap, new LinearLayout.LayoutParams(1, 0, 1));
 
-        titleView = new SmoothMarqueeTextView(this); titleView.setText("Ready to play"); titleView.setTextSize(24); titleView.setTextColor(TEXT); titleView.setGravity(Gravity.START | Gravity.BOTTOM); titleView.setFontFeatureSettings("tnum"); titleView.setEllipsize(null);
+        titleView = new SmoothMarqueeTextView(this); titleView.setText("Ready to play"); titleView.setTextSize(24); titleView.setTextColor(TEXT); titleView.setGravity(Gravity.START | Gravity.BOTTOM); titleView.setFontFeatureSettings("tnum");
         artistView = text("", 15, MUTED); artistView.setGravity(Gravity.START | Gravity.TOP); artistView.setSingleLine(true); artistView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout trackText = new LinearLayout(this); trackText.setOrientation(LinearLayout.VERTICAL); trackText.setGravity(Gravity.CENTER_VERTICAL);
         trackText.addView(titleView, new LinearLayout.LayoutParams(-1, dp(36)));

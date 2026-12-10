@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:id="@android:id/background">
+    <item android:id="@android:id/background" android:height="4dp" android:gravity="fill_horizontal|center_vertical">
         <shape android:shape="rectangle">
             <size android:height="4dp" />
             <corners android:radius="2dp" />
-            <solid android:color="#303833" />
+            <solid android:color="#59655D" />
         </shape>
     </item>
-    <item android:id="@android:id/progress">
+    <item android:id="@android:id/progress" android:height="4dp" android:gravity="fill_horizontal|center_vertical">
         <clip android:clipOrientation="horizontal" android:gravity="start">
             <shape android:shape="rectangle">
                 <size android:height="4dp" />

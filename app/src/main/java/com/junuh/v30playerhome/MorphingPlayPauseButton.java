@@ -16,29 +16,34 @@ public final class MorphingPlayPauseButton extends Button {
     private final Path rightShape = new Path();
     private float progress;
     private boolean playing;
+    private ValueAnimator animation;
 
     public MorphingPlayPauseButton(Context context) {
         super(context);
-        iconPaint.setColor(Color.rgb(238, 244, 239));
-        setTextColor(Color.TRANSPARENT);
+        iconPaint.setColor(Color.rgb(8, 11, 9));
     }
 
-    @Override public void setText(CharSequence text, BufferType type) {
-        boolean nextPlaying = isPauseGlyph(text);
-        boolean changed = playing != nextPlaying;
+    public void setPlaying(boolean nextPlaying) {
+        if (playing == nextPlaying) return;
         playing = nextPlaying;
-        super.setText("", type);
-        if (!changed || getWidth() == 0) { progress = nextPlaying ? 1f : 0f; invalidate(); return; }
-        ValueAnimator animation = ValueAnimator.ofFloat(progress, nextPlaying ? 1f : 0f);
+        if (animation != null) animation.cancel();
+        if (getWidth() == 0) { progress = nextPlaying ? 1f : 0f; invalidate(); return; }
+        animation = ValueAnimator.ofFloat(progress, nextPlaying ? 1f : 0f);
         animation.setDuration(220);
         animation.setInterpolator(new AccelerateDecelerateInterpolator());
         animation.addUpdateListener(value -> { progress = (float) value.getAnimatedValue(); invalidate(); });
         animation.start();
     }
 
+    @Override protected void onDetachedFromWindow() {
+        if (animation != null) animation.cancel();
+        progress = playing ? 1f : 0f;
+        super.onDetachedFromWindow();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float size = Math.min(getWidth(), getHeight()) * .51f;
+        float size = Math.min(getWidth(), getHeight()) * .43f;
         float cx = getWidth() / 2f;
         float cy = getHeight() / 2f;
         float t = progress;
@@ -67,10 +72,5 @@ public final class MorphingPlayPauseButton extends Button {
         canvas.drawPath(rightShape, iconPaint);
     }
 
-    private static boolean isPauseGlyph(CharSequence text) {
-        if (text == null) return false;
-        String value = text.toString();
-        return value.indexOf('\u2161') >= 0 || value.indexOf('\u23f8') >= 0;
-    }
     private static float lerp(float start, float end, float amount) { return start + (end - start) * amount; }
 }

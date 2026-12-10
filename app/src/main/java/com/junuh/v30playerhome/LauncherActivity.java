@@ -43,14 +43,26 @@ public class LauncherActivity extends Activity {
     private static final int MUTED = Color.rgb(152, 166, 156);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView titleView, artistView, elapsedView, durationView, playButton;
+    private TextView titleView, artistView, elapsedView, durationView;
+    private MorphingPlayPauseButton playButton;
     private SquareAlbumArtView coverView;
     private View spotifyNav, samsungMusicNav, customActions;
     private ImageButton firstCustomAction, secondCustomAction;
     private SeekBar seekBar;
+    private boolean scrubbing;
     private MediaSessionManager sessionManager;
     private MediaController currentController;
+    private MediaController callbackController;
+    private android.media.session.MediaSession.Token callbackSessionToken;
+    private final MediaController.Callback mediaControllerCallback = new MediaController.Callback() {
+        @Override public void onPlaybackStateChanged(PlaybackState state) { handler.post(LauncherActivity.this::refreshMedia); }
+        @Override public void onMetadataChanged(MediaMetadata metadata) { handler.post(LauncherActivity.this::refreshMedia); }
+        @Override public void onSessionDestroyed() { handler.post(LauncherActivity.this::refreshMedia); }
+    };
     private long lastPosition, lastUpdate;
+    private long durationMs;
+    private float playbackSpeed = 1f;
+    private boolean positionKnown;
     private boolean playing;
     private final Map<String, Boolean> shuffleEnabledByPackage = new HashMap<>();
     private final Map<String, Boolean> repeatEnabledByPackage = new HashMap<>();
@@ -98,34 +110,39 @@ public class LauncherActivity extends Activity {
     @Override public void onBackPressed() { if (showingApps) { showHome(); } else { super.onBackPressed(); } }
     @Override public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (callbackController != null) callbackController.unregisterCallback(mediaControllerCallback);
+        callbackController = null;
+        callbackSessionToken = null;
         albumArtExecutor.shutdownNow();
         try { unregisterReceiver(mediaReceiver); } catch (Exception ignored) { }
         super.onDestroy();
     }
 
     private View buildHome() {
+        scrubbing = false;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(24), dp(12), dp(24), dp(18));
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(Color.rgb(8, 11, 9));
         applySystemBarInsets(root, 24, 12, 24, 18);
 
-        Space gap = new Space(this); root.addView(gap, new LinearLayout.LayoutParams(1, dp(12)));
         coverView = new SquareAlbumArtView(this); coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
         coverView.setCornerRadiusDp(preferences.getFloat("cover_corner", 18f));
         coverView.setImageResource(com.junuh.v30playerhome.R.drawable.cover_placeholder);
         coverView.setContentDescription("Album cover");
         coverView.setOnClickListener(v -> launchCurrentMusicApp());
-        // Let the 1:1 cover use the side gutters while keeping the player content aligned below.
-        LinearLayout.LayoutParams coverParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        coverParams.setMargins(-dp(24), dp(18), -dp(24), 0);
+        int availableCoverWidth = getResources().getConfiguration().screenWidthDp - 48;
+        int availableCoverHeight = getResources().getConfiguration().screenHeightDp - 350;
+        int coverSize = Math.min(availableCoverWidth, Math.max(120, availableCoverHeight));
+        LinearLayout.LayoutParams coverParams = new LinearLayout.LayoutParams(dp(coverSize), ViewGroup.LayoutParams.WRAP_CONTENT);
+        coverParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         root.addView(coverView, coverParams);
 
         // Reserve the open space between the cover and the compact player strip at the bottom.
         Space flexibleGap = new Space(this);
         root.addView(flexibleGap, new LinearLayout.LayoutParams(1, 0, 1));
 
-        titleView = new SmoothMarqueeTextView(this); titleView.setText("Ready to play"); titleView.setTextSize(24); titleView.setTextColor(TEXT); titleView.setGravity(Gravity.START | Gravity.BOTTOM); titleView.setFontFeatureSettings("tnum");
+        titleView = new SmoothMarqueeTextView(this); titleView.setText("Ready to play"); titleView.setTextSize(25); titleView.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD); titleView.setTextColor(TEXT); titleView.setGravity(Gravity.START | Gravity.BOTTOM); titleView.setFontFeatureSettings("tnum");
         titleView.setContentDescription("현재 음악 앱 열기");
         titleView.setOnClickListener(v -> launchCurrentMusicApp());
         artistView = text("", 15, MUTED); artistView.setGravity(Gravity.START | Gravity.TOP); artistView.setSingleLine(true); artistView.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -149,33 +166,62 @@ public class LauncherActivity extends Activity {
         trackRow.addView(customActions, new LinearLayout.LayoutParams(dp(134), dp(64)));
         root.addView(trackRow);
 
-        LinearLayout progress = new LinearLayout(this); progress.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout timeline = new LinearLayout(this);
+        timeline.setOrientation(LinearLayout.VERTICAL);
         elapsedView = text("0:00", 12, MUTED);
-        durationView = text("0:00", 12, MUTED);
+        durationView = text("—", 12, MUTED);
         durationView.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        seekBar = new SeekBar(this); seekBar.setProgressDrawable(getDrawable(R.drawable.seek_track)); seekBar.setThumb(getDrawable(R.drawable.seek_thumb_transparent)); seekBar.setThumbOffset(0); seekBar.setPadding(0, 0, 0, 0);
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar bar, int p, boolean fromUser) { if (fromUser) elapsedView.setText(time(p)); }
-            public void onStartTrackingTouch(SeekBar bar) { }
-            public void onStopTrackingTouch(SeekBar bar) { if (currentController != null) currentController.getTransportControls().seekTo(bar.getProgress()); }
+        seekBar = new SeekBar(this);
+        seekBar.setProgressDrawable(getDrawable(R.drawable.seek_track));
+        seekBar.setThumb(getDrawable(R.drawable.seek_thumb));
+        seekBar.setThumbOffset(dp(7));
+        seekBar.setPadding(dp(7), 0, dp(7), 0);
+        seekBar.setContentDescription("재생 위치");
+        seekBar.setEnabled(false);
+        seekBar.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && scrubbing) {
+                scrubbing = false;
+                updateProgress();
+            }
+            return false;
         });
-        progress.addView(elapsedView, new LinearLayout.LayoutParams(dp(44), dp(36)));
-        progress.addView(seekBar, new LinearLayout.LayoutParams(0, dp(36), 1));
-        progress.addView(durationView, new LinearLayout.LayoutParams(dp(44), dp(36)));
-        root.addView(progress, new LinearLayout.LayoutParams(-1, dp(36)));
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int position, boolean fromUser) {
+                if (!fromUser || !bar.isEnabled()) return;
+                if (scrubbing) elapsedView.setText(time(position));
+                else if (!bar.isPressed()) seekTo(position);
+            }
 
-        LinearLayout controls = new LinearLayout(this); controls.setGravity(Gravity.CENTER); controls.setPadding(0, dp(2), 0, dp(14));
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                scrubbing = true;
+            }
+
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                if (!scrubbing) return;
+                scrubbing = false;
+                if (bar.isEnabled()) seekTo(bar.getProgress());
+            }
+        });
+        timeline.addView(seekBar, new LinearLayout.LayoutParams(-1, dp(48)));
+        LinearLayout timestamps = new LinearLayout(this);
+        timestamps.addView(elapsedView, new LinearLayout.LayoutParams(0, -2, 1));
+        timestamps.addView(durationView, new LinearLayout.LayoutParams(-2, -2));
+        timeline.addView(timestamps);
+        root.addView(timeline);
+
+        LinearLayout controls = new LinearLayout(this); controls.setGravity(Gravity.CENTER); controls.setPadding(0, dp(2), 0, dp(10));
         ImageButton previous = iconControl(R.drawable.skip_previous_24, "이전 곡"); previous.setOnClickListener(v -> controlPrevious());
         ImageButton back10 = iconControl(R.drawable.replay_10_24, "10초 뒤로"); back10.setOnClickListener(v -> seekBy(-10000));
-        playButton = flatControl("▶", 31); playButton.setContentDescription("재생 또는 일시정지"); playButton.setOnClickListener(v -> controlPlayPause());
+        playButton = new MorphingPlayPauseButton(this);
+        playButton.setBackgroundResource(R.drawable.play_control_background);
+        playButton.setPadding(0, 0, 0, 0);
+        playButton.setContentDescription("음악 앱 열기");
+        playButton.setOnClickListener(v -> controlPlayPause());
         ImageButton forward10 = iconControl(R.drawable.forward_10_24, "10초 앞으로"); forward10.setOnClickListener(v -> seekBy(10000));
         ImageButton next = iconControl(R.drawable.skip_next_24, "다음 곡"); next.setOnClickListener(v -> controlNext());
-        // Physical pixels, not dp: a deliberately subtle pull toward the center control.
-        back10.setTranslationX(4f); forward10.setTranslationX(-4f);
-        // Five equal zones use the full row width, so the transport controls read as one balanced set.
         controls.addView(previous, new LinearLayout.LayoutParams(0, dp(58), 1));
         controls.addView(back10, new LinearLayout.LayoutParams(0, dp(58), 1));
-        controls.addView(playButton, new LinearLayout.LayoutParams(0, dp(68), 1));
+        controls.addView(playButton, new LinearLayout.LayoutParams(dp(64), dp(64)));
         controls.addView(forward10, new LinearLayout.LayoutParams(0, dp(58), 1));
         controls.addView(next, new LinearLayout.LayoutParams(0, dp(58), 1));
         root.addView(controls);
@@ -190,7 +236,11 @@ public class LauncherActivity extends Activity {
         bottom.addView(navIconButton(getDrawable(R.drawable.apps_24), "Apps", v -> showApps()), navParams());
         bottom.addView(navIconButton(getDrawable(R.drawable.ic_settings), "Settings", v -> showSettings()), navParams());
         root.addView(bottom);
-        return root;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.rgb(8, 11, 9));
+        scroll.addView(root);
+        return scroll;
     }
 
     private LinearLayout.LayoutParams navParams() {
@@ -199,24 +249,25 @@ public class LauncherActivity extends Activity {
         int sidePaddingDp = 48;
         int totalGapsDp = 24;
         int size = Math.round((screenWidthDp - sidePaddingDp - totalGapsDp) / 4f);
+        size = Math.max(56, Math.min(76, size));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(size), dp(size));
         p.setMargins(dp(3), 0, dp(3), 0);
         return p;
     }
     private LinearLayout.LayoutParams marginParams(int w, int h, int l, int t, int r, int b) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w,h); p.setMargins(l,t,r,b); return p; }
     private TextView text(String value, float size, int color) { TextView v = new TextView(this); v.setText(value); v.setTextSize(size); v.setTextColor(color); v.setGravity(Gravity.CENTER_VERTICAL); v.setFontFeatureSettings("tnum"); return v; }
-    private Button flatControl(String value, float size) { Button b = size == 31 ? new MorphingPlayPauseButton(this) : new Button(this); b.setText(value); b.setTextColor(TEXT); b.setTextSize(size); b.setAllCaps(false); b.setPadding(0,0,0,0); b.setMinWidth(0); b.setMinHeight(0); b.setBackgroundColor(Color.TRANSPARENT); return b; }
     private ImageButton iconControl(int drawable, String description) {
         ImageButton button = new ImageButton(this);
-        button.setImageResource(drawable); button.setContentDescription(description); button.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        // Render at ~38dp: 80% of the previous 48dp playback glyph size.
-        button.setPadding(dp(7), dp(7), dp(7), dp(7)); button.setBackgroundColor(Color.TRANSPARENT);
+        button.setImageResource(drawable);
+        button.setContentDescription(description);
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        button.setBackgroundResource(R.drawable.transport_button_background);
         return button;
     }
     private ImageButton actionIconButton() {
         ImageButton button = new ImageButton(this);
         // Render special actions at ~34dp: 90% of their former ~38dp glyph size.
-        button.setBackgroundColor(Color.TRANSPARENT); button.setPadding(dp(12), dp(13), dp(12), dp(13));
+        button.setBackgroundResource(R.drawable.transport_button_background); button.setPadding(dp(12), dp(13), dp(12), dp(13));
         // Keeps the rendered glyph at ~48dp (twice the 24dp source), not the full touch target.
         button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         return button;
@@ -271,6 +322,14 @@ public class LauncherActivity extends Activity {
             List<MediaController> sessions = sessionManager.getActiveSessions(new ComponentName(this, MediaNotificationListener.class));
             MediaController selected = selectSession(sessions);
             if (selected == null) { showIdle(); return; }
+            android.media.session.MediaSession.Token selectedToken = selected.getSessionToken();
+            if (!selectedToken.equals(callbackSessionToken)) {
+                scrubbing = false;
+                if (callbackController != null) callbackController.unregisterCallback(mediaControllerCallback);
+                callbackController = selected;
+                callbackSessionToken = selectedToken;
+                callbackController.registerCallback(mediaControllerCallback, handler);
+            }
             currentController = selected;
             MediaMetadata meta = selected.getMetadata(); PlaybackState state = selected.getPlaybackState();
             String title = meta == null ? null : meta.getString(MediaMetadata.METADATA_KEY_TITLE);
@@ -286,13 +345,23 @@ public class LauncherActivity extends Activity {
             if (art != null) coverView.setImageBitmap(art); else coverView.setImageResource(R.drawable.cover_placeholder);
             loadFullResolutionAlbumArt(meta);
             long duration = meta == null ? 0 : meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
+            durationMs = Math.max(0, duration);
+            if (durationMs == 0) scrubbing = false;
+            seekBar.setEnabled(durationMs > 0);
             seekBar.setMax((int)Math.min(Integer.MAX_VALUE, Math.max(duration, 1)));
-            durationView.setText(time(duration));
-            lastPosition = state == null ? 0 : state.getPosition(); lastUpdate = SystemClock.elapsedRealtime();
+            durationView.setText(durationMs > 0 ? time(durationMs) : "—");
+            positionKnown = state != null && state.getPosition() >= 0;
+            lastPosition = positionKnown ? state.getPosition() : 0;
+            lastUpdate = state == null || state.getLastPositionUpdateTime() <= 0
+                ? SystemClock.elapsedRealtime() : state.getLastPositionUpdateTime();
+            playbackSpeed = state == null || Float.isNaN(state.getPlaybackSpeed()) || Float.isInfinite(state.getPlaybackSpeed())
+                ? 1f : state.getPlaybackSpeed();
             playing = state != null && state.getState() == PlaybackState.STATE_PLAYING;
             applyScreenAwakePreference();
             updateCustomActions(selected, playing);
-            playButton.setText(playing ? "Ⅱ" : "▶"); updateProgress();
+            playButton.setPlaying(playing);
+            playButton.setContentDescription(playing ? "일시정지" : "재생");
+            updateProgress();
         } catch (SecurityException e) { showIdle(); }
     }
 
@@ -308,16 +377,50 @@ public class LauncherActivity extends Activity {
             String title = meta == null ? null : meta.getString(MediaMetadata.METADATA_KEY_TITLE);
             boolean hasTrack = title != null && !title.trim().isEmpty();
             if (hasTrack && state == PlaybackState.STATE_PLAYING) return c;
-            if (hasTrack && state != PlaybackState.STATE_NONE && state != PlaybackState.STATE_STOPPED && pausedTrack == null) pausedTrack = c;
+            if (hasTrack && state != PlaybackState.STATE_NONE && pausedTrack == null) pausedTrack = c;
         }
         // A paused, real track is still useful to display. An idle app session is not.
         return pausedTrack;
     }
 
     private void showIdle() {
-        currentController = null; albumArtUri = null; playing = false; applyScreenAwakePreference(); updateTitle("No music playing"); titleView.setTextColor(MUTED); artistView.setText(""); updateNavigationHighlight(null); if (customActions != null) customActions.setVisibility(View.GONE); coverView.setImageResource(R.drawable.cover_placeholder); seekBar.setProgress(0); seekBar.setMax(1); elapsedView.setText("0:00"); durationView.setText("0:00"); playButton.setText("▶");
+        scrubbing = false;
+        seekBar.setEnabled(false);
+        playButton.setPlaying(false);
+        playButton.setContentDescription("음악 앱 열기");
+        if (callbackController != null) callbackController.unregisterCallback(mediaControllerCallback);
+        callbackController = null;
+        callbackSessionToken = null;
+        currentController = null;
+        albumArtUri = null;
+        playing = false;
+        positionKnown = false;
+        applyScreenAwakePreference();
+        updateTitle("No music playing");
+        titleView.setTextColor(MUTED);
+        artistView.setText("");
+        updateNavigationHighlight(null);
+        if (customActions != null) customActions.setVisibility(View.GONE);
+        coverView.setImageResource(R.drawable.cover_placeholder);
+        seekBar.setProgress(0);
+        seekBar.setMax(1);
+        elapsedView.setText("0:00");
+        durationView.setText("—");
     }
-    private void updateProgress() { long pos = lastPosition + (playing ? SystemClock.elapsedRealtime() - lastUpdate : 0); seekBar.setProgress((int)Math.min(pos, seekBar.getMax())); elapsedView.setText(time(pos)); }
+    private void updateProgress() {
+        if (scrubbing) return;
+        long position = playbackPosition();
+        seekBar.setProgress((int)Math.min(position, seekBar.getMax()));
+        elapsedView.setText(time(position));
+    }
+
+    private long playbackPosition() {
+        long pos = lastPosition;
+        if (positionKnown && playing) pos += Math.round(Math.max(0L, SystemClock.elapsedRealtime() - lastUpdate) * (double) playbackSpeed);
+        pos = Math.max(0, pos);
+        if (durationMs > 0) pos = Math.min(pos, durationMs);
+        return pos;
+    }
     private void updateTitle(String value) {
         if (value.equals(displayedTitle)) return;
         displayedTitle = value;
@@ -511,9 +614,19 @@ public class LauncherActivity extends Activity {
         return fallback;
     }
     private void seekBy(long deltaMs) {
+        if (!positionKnown) return;
+        seekTo(playbackPosition() + deltaMs);
+    }
+
+    private void seekTo(long position) {
         if (currentController == null) return;
-        long target = Math.max(0, Math.min(seekBar.getMax(), lastPosition + (playing ? SystemClock.elapsedRealtime() - lastUpdate : 0) + deltaMs));
-        currentController.getTransportControls().seekTo(target); lastPosition = target; lastUpdate = SystemClock.elapsedRealtime(); updateProgress();
+        long target = Math.max(0, position);
+        if (durationMs > 0) target = Math.min(target, durationMs);
+        currentController.getTransportControls().seekTo(target);
+        positionKnown = true;
+        lastPosition = target;
+        lastUpdate = SystemClock.elapsedRealtime();
+        updateProgress();
     }
 
     private void updateNavigationHighlight(String activePackage) {
@@ -562,14 +675,17 @@ public class LauncherActivity extends Activity {
         }
         Collections.sort(usable, (a, b) -> a.loadLabel(getPackageManager()).toString().compareToIgnoreCase(b.loadLabel(getPackageManager()).toString()));
 
-        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20), dp(10), dp(20), dp(18)); root.setBackgroundColor(Color.BLACK); applySystemBarInsets(root, 20, 10, 20, 18);
+        LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(20), dp(10), dp(20), dp(18)); root.setBackgroundColor(Color.rgb(8, 11, 9)); applySystemBarInsets(root, 20, 10, 20, 18);
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading = text("Apps", 25, TEXT); heading.setLetterSpacing(.03f);
         ImageButton close = new ImageButton(this); close.setImageResource(R.drawable.close_24); close.setScaleType(ImageView.ScaleType.CENTER_INSIDE); close.setPadding(dp(13), dp(13), dp(13), dp(13)); close.setBackgroundColor(Color.TRANSPARENT); close.setContentDescription("닫기"); close.setOnClickListener(v -> showHome());
         header.addView(heading, new LinearLayout.LayoutParams(0, dp(58), 1)); header.addView(close, new LinearLayout.LayoutParams(dp(58), dp(58)));
         root.addView(header);
 
-        GridView grid = new GridView(this); grid.setNumColumns(4); grid.setVerticalSpacing(dp(10)); grid.setHorizontalSpacing(dp(10)); grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH); grid.setAdapter(new AppDrawerAdapter(usable));
+        GridView grid = new GridView(this);
+        int availableWidthDp = Math.round(getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density) - 40;
+        grid.setNumColumns(Math.max(3, Math.min(6, availableWidthDp / 92)));
+        grid.setVerticalSpacing(dp(10)); grid.setHorizontalSpacing(dp(10)); grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH); grid.setAdapter(new AppDrawerAdapter(usable));
         root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         showingApps = true;
         appsView = root;

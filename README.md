@@ -55,6 +55,10 @@ app/build/outputs/apk/debug/app-debug.apk
 2. 하단 Settings에서 `Player Home을 기본 런처로 사용`을 선택합니다.
 3. Settings의 `음악 앱 선택`에서 사용할 앱을 고르고 해당 앱에서 음악을 재생합니다.
 
+## 향후 계획
+
+- 현재 Java로 작성된 Android 코드를 추후 Kotlin으로 전환합니다.
+
 ## 참고
 
 - Spotify가 미디어 세션에 제공하는 앨범 아트 크기에는 서비스 측 제한이 있을 수 있습니다.

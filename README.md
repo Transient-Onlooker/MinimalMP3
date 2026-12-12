@@ -2,6 +2,13 @@
 
 LG V30을 음악 플레이어처럼 쓰기 위한 Android 홈 런처입니다. 어두운 화면과 앨범 아트를 중심으로, 선택한 음악 앱의 미디어 세션을 표시하고 제어합니다.
 
+## 설치 및 업데이트
+
+- [Obtainium에 MinimalMP3 추가](https://obtainium.imranr.dev/?url=https%3A%2F%2Fgithub.com%2FTransient-Onlooker%2FMinimalMP3)
+- [최신 릴리스에서 APK 받기](https://github.com/Transient-Onlooker/MinimalMP3/releases/latest)
+
+Obtainium에서 직접 추가하려면 앱 추가 화면에 `https://github.com/Transient-Onlooker/MinimalMP3`를 입력합니다. 이전에 CI 디버그 APK를 설치했다면 서명이 달라 릴리스 APK로 전환할 때 기존 앱을 삭제해야 합니다. 앱을 삭제하면 로컬 설정도 지워집니다.
+
 ## 기능
 
 - 현재 곡의 앨범 아트, 제목, 아티스트, 재생 위치와 전체 시간 표시
@@ -54,6 +61,10 @@ app/build/outputs/apk/debug/app-debug.apk
 1. 앱을 실행하고 알림 접근 권한을 허용합니다.
 2. 하단 **설정**에서 `Player Home을 기본 런처로 사용`을 선택합니다.
 3. **설정 → 음악 앱 선택**에서 사용할 앱을 고르고 해당 앱에서 음악을 재생합니다.
+
+## 릴리스
+
+`app/build.gradle`에서 `versionCode`를 올리고 `versionName`을 갱신합니다. 변경을 `main`에 반영한 뒤 `versionName`과 일치하는 `vX.Y.Z` 태그를 푸시하면 GitHub Actions가 앱에 서명하고 GitHub Releases에 APK를 게시합니다.
 
 ## 참고
 

@@ -1,0 +1,64 @@
+# Release builds run only for version tags. Android APK keeps main/PR debug builds.
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: gradle
+      - name: Build release APK
+        run: bash ./gradlew assembleRelease --stacktrace
+      - name: Verify tag and sign APK
+        env:
+          RELEASE_KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
+          RELEASE_PASSWORD: ${{ secrets.ANDROID_RELEASE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          version=${GITHUB_REF_NAME#v}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          badging=$("$build_tools/aapt" dump badging "$unsigned")
+          apk_version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" <<< "$badging")
+          if [[ "$version" != "$apk_version" ]]; then
+            echo "::error::Release tag must match versionName in app/build.gradle"
+            exit 1
+          fi
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf %s "$RELEASE_KEYSTORE" | base64 --decode > "$keystore"
+          "$build_tools/zipalign" -f -P 16 4 "$unsigned" "$RUNNER_TEMP/MinimalMP3-aligned.apk"
+          "$build_tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias minimalmp3 \
+            --ks-pass env:RELEASE_PASSWORD --key-pass env:RELEASE_PASSWORD \
+            --out "MinimalMP3-${version}.apk" "$RUNNER_TEMP/MinimalMP3-aligned.apk"
+          verification=$("$build_tools/apksigner" verify --print-certs "MinimalMP3-${version}.apk")
+          expected_sha256=97f17b900aa8d8e432bcd6ff13c3afed25e869efa69be49ab937d196d614ff1c
+          if ! grep -Fxq "Signer #1 certificate SHA-256 digest: $expected_sha256" <<< "$verification"; then
+            echo "::error::APK signature does not match the MinimalMP3 release certificate"
+            exit 1
+          fi
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "MinimalMP3-${GITHUB_REF_NAME#v}.apk" \
+            --verify-tag --title "MinimalMP3 ${GITHUB_REF_NAME}" \
+            --notes 'Android 설치용 서명 APK입니다. Obtainium에 이 저장소 주소를 등록하면 다음 릴리스부터 업데이트를 확인할 수 있습니다.'

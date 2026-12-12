@@ -30,7 +30,7 @@ Obtainium에서 직접 추가하려면 앱 추가 화면에 `https://github.com/
 
 - Android 6.0 (API 23) 이상
 - 빌드 환경은 Android SDK 35와 JDK 17을 사용합니다.
-- 앱은 Kotlin 2.1.21과 Android View로 작성했으며, 저장소에 포함된 Gradle Wrapper 8.10.2로 빌드합니다.
+- 앱은 Java와 Android View로 작성했으며, 저장소에 포함된 Gradle Wrapper 8.10.2로 빌드합니다.
 
 음악 앱의 현재 곡과 재생 상태를 표시하고 제어하려면 **알림 접근 권한**을 허용해야 합니다. 사용 가능한 재생 제어와 커스텀 동작은 음악 앱이 제공하는 미디어 세션에 따라 달라집니다.
 

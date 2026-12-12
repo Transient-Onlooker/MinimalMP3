@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33080B09">
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/mono_play_ripple">
     <item>
-        <shape android:shape="oval">
-            <solid android:color="#9BFFB2" />
+        <shape android:shape="rectangle">
+            <solid android:color="@color/mono_control_active" />
         </shape>
     </item>
     <item android:id="@android:id/mask">
-        <shape android:shape="oval">
+        <shape android:shape="rectangle">
             <solid android:color="#FFFFFF" />
         </shape>
     </item>

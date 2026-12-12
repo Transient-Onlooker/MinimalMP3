@@ -13,7 +13,6 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -31,7 +30,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -39,11 +40,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
-import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.GridView
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -88,6 +91,10 @@ class LauncherActivity : Activity() {
     private lateinit var elapsedView: TextView
     private lateinit var durationView: TextView
     private lateinit var playButton: MorphingPlayPauseButton
+    private lateinit var previousButton: ImageButton
+    private lateinit var nextButton: ImageButton
+    private lateinit var rewindButton: ImageButton
+    private lateinit var forwardButton: ImageButton
     private lateinit var coverView: SquareAlbumArtView
     private lateinit var leftShortcut: View
     private lateinit var rightShortcut: View
@@ -184,7 +191,7 @@ class LauncherActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BACKGROUND)
         }
-        applySystemBarInsets(root, 24, 12, 24, 18)
+        applySystemBarInsets(root, 16, 16, 16, 16)
         coverView = SquareAlbumArtView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             setCornerRadiusDp(preferences.getFloat("cover_corner", 18f))
@@ -193,25 +200,32 @@ class LauncherActivity : Activity() {
             setOnClickListener { launchCurrentMusicApp() }
         }
         val config = resources.configuration
-        val coverSize = minOf(config.screenWidthDp - 48, maxOf(120, config.screenHeightDp - 350))
+        val coverSize = minOf(config.screenWidthDp - 32, maxOf(120, config.screenHeightDp - 368), 432)
+            .coerceAtLeast(1)
         root.addView(coverView, LayoutParams(dp(coverSize), WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
         })
-        root.addView(Space(this), LayoutParams(1, 0, 1f))
-        root.addView(buildTrackRow())
-        root.addView(buildTimeline())
-        root.addView(buildControls())
+        root.addView(Space(this), LayoutParams(1, dp(16), 1f))
+        val player = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.player_surface)
+            setPadding(dp(12), dp(12), dp(12), dp(4))
+            addView(buildTrackRow())
+            addView(buildTimeline())
+            addView(buildControls())
+        }
+        root.addView(player, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val bottom = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            weightSum = 4f
+            setPadding(0, dp(12), 0, 0)
         }
         leftShortcut = shortcutNavButton(PREF_SHORTCUT_LEFT)
         rightShortcut = shortcutNavButton(PREF_SHORTCUT_RIGHT)
         bottom.addView(leftShortcut, navParams())
         bottom.addView(rightShortcut, navParams())
-        bottom.addView(navIconButton(getDrawable(R.drawable.apps_24), "Apps") { showApps() }, navParams())
-        bottom.addView(navIconButton(getDrawable(R.drawable.ic_settings), "Settings") { showSettings() }, navParams())
+        bottom.addView(navIconButton(getDrawable(R.drawable.apps_24), "앱") { showApps() }, navParams())
+        bottom.addView(navIconButton(getDrawable(R.drawable.ic_settings), "설정") { showSettings() }, navParams())
         root.addView(bottom)
         return ScrollView(this).apply {
             isFillViewport = true
@@ -227,8 +241,7 @@ class LauncherActivity : Activity() {
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(TEXT)
             gravity = Gravity.START or Gravity.BOTTOM
-            fontFeatureSettings = "tnum"
-            contentDescription = "현재 음악 앱 열기"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) tooltipText = "현재 음악 앱 열기"
             setOnClickListener { launchCurrentMusicApp() }
         }
         artistView = label("", 15f, MUTED).apply {
@@ -239,22 +252,21 @@ class LauncherActivity : Activity() {
         val trackText = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(titleView, LayoutParams(MATCH_PARENT, dp(36)))
-            addView(artistView, LayoutParams(MATCH_PARENT, dp(24)))
+            addView(titleView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(artistView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         firstCustomAction = actionIconButton()
         secondCustomAction = actionIconButton()
         customActions = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(firstCustomAction, LayoutParams(dp(58), dp(60)))
-            addView(Space(context), LayoutParams(dp(12), 1))
-            addView(secondCustomAction, LayoutParams(dp(58), dp(60)))
+            addView(firstCustomAction, LayoutParams(dp(48), dp(48)))
+            addView(secondCustomAction, LayoutParams(dp(48), dp(48)))
             visibility = View.GONE
         }
         return LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(trackText, LayoutParams(0, dp(64), 1f))
-            addView(customActions, LayoutParams(dp(134), dp(64)))
+            addView(trackText, LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(customActions, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
     }
 
@@ -317,30 +329,29 @@ class LauncherActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(2), 0, dp(10))
         }
-        fun addControl(icon: Int, description: String, onClick: () -> Unit) {
+        fun addControl(icon: Int, description: String, onClick: () -> Unit): ImageButton {
             val button = ImageButton(this).apply {
                 setImageResource(icon)
                 contentDescription = description
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 setBackgroundResource(R.drawable.transport_button_background)
                 setOnClickListener { onClick() }
+                isEnabled = false
+                alpha = .38f
             }
             controls.addView(button, LayoutParams(0, dp(58), 1f))
+            return button
         }
-        addControl(R.drawable.skip_previous_24, "이전 곡") { sendMediaButton(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
-        addControl(R.drawable.replay_10_24, "10초 뒤로") { seekBy(-10_000) }
+        previousButton = addControl(R.drawable.skip_previous_24, "이전 곡") { sendMediaButton(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+        rewindButton = addControl(R.drawable.replay_10_24, "10초 뒤로") { seekBy(-10_000) }
         controls.addView(playButton, LayoutParams(dp(64), dp(64)))
-        addControl(R.drawable.forward_10_24, "10초 앞으로") { seekBy(10_000) }
-        addControl(R.drawable.skip_next_24, "다음 곡") { sendMediaButton(KeyEvent.KEYCODE_MEDIA_NEXT) }
+        forwardButton = addControl(R.drawable.forward_10_24, "10초 앞으로") { seekBy(10_000) }
+        nextButton = addControl(R.drawable.skip_next_24, "다음 곡") { sendMediaButton(KeyEvent.KEYCODE_MEDIA_NEXT) }
         return controls
     }
 
-    private fun navParams(): LayoutParams {
-        val metrics = resources.displayMetrics
-        val widthDp = metrics.widthPixels / metrics.density
-        val size = dp(((widthDp - 48 - 24) / 4f).roundToInt().coerceIn(56, 76))
-        return LayoutParams(size, size).apply { setMargins(dp(3), 0, dp(3), 0) }
-    }
+    private fun navParams() =
+        LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(3), 0, dp(3), 0) }
 
     private fun label(value: String, size: Float, color: Int) = TextView(this).apply {
         text = value
@@ -352,35 +363,42 @@ class LauncherActivity : Activity() {
 
     private fun actionIconButton() = ImageButton(this).apply {
         setBackgroundResource(R.drawable.transport_button_background)
-        setPadding(dp(12), dp(13), dp(12), dp(13))
+        setPadding(dp(10), dp(10), dp(10), dp(10))
         scaleType = ImageView.ScaleType.FIT_CENTER
         setOnClickListener(::sendCurrentCustomAction)
     }
 
-    private fun navIconButton(icon: Drawable?, label: String, click: View.OnClickListener): View {
-        val utilityIcon = label == "Apps" || label == "Settings"
-        val size = dp(if (utilityIcon) 60 else 34)
+    private fun navIconButton(icon: Drawable?, title: String, click: View.OnClickListener): View {
         val image = ImageView(this).apply {
             setImageDrawable(icon)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            if (utilityIcon) imageTintList = ColorStateList.valueOf(TEXT)
         }
-        return FrameLayout(this).apply {
-            foregroundGravity = Gravity.CENTER
+        val caption = label(title, 12f, TEXT).apply {
+            gravity = Gravity.CENTER
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            minimumHeight = dp(68)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
             setBackgroundResource(R.drawable.button_background)
-            contentDescription = label
+            contentDescription = title
             setOnClickListener(click)
-            addView(image, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+            addView(image, LayoutParams(dp(26), dp(26)).apply { bottomMargin = dp(4) })
+            addView(caption, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
     }
 
     private fun shortcutNavButton(key: String): View {
         val pkg = preferences.getString(key, null)
         if (pkg.isNullOrEmpty()) {
-            return FrameLayout(this).apply {
-                setBackgroundResource(R.drawable.button_background)
+            return navIconButton(getDrawable(R.drawable.add_circle_24), "추가") {
+                showShortcutAppPicker(key)
+            }.apply {
                 contentDescription = if (key == PREF_SHORTCUT_LEFT) "왼쪽 바로가기 앱 선택" else "오른쪽 바로가기 앱 선택"
-                setOnClickListener { showShortcutAppPicker(key) }
             }
         }
         val icon = try {
@@ -406,11 +424,14 @@ class LauncherActivity : Activity() {
         root.setPadding(dp(left), dp(top), dp(right), dp(bottom))
         if (Build.VERSION.SDK_INT < 35) return
         root.setOnApplyWindowInsetsListener { view, insets ->
+            val contentInsets = insets.getInsets(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()
+            )
             view.setPadding(
-                dp(left) + insets.systemWindowInsetLeft,
-                dp(top) + insets.systemWindowInsetTop,
-                dp(right) + insets.systemWindowInsetRight,
-                dp(bottom) + insets.systemWindowInsetBottom
+                dp(left) + contentInsets.left,
+                dp(top) + contentInsets.top,
+                dp(right) + contentInsets.right,
+                dp(bottom) + contentInsets.bottom
             )
             insets
         }
@@ -451,6 +472,7 @@ class LauncherActivity : Activity() {
             seekBar.max = durationMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
             durationView.text = if (durationMs > 0) time(durationMs) else "—"
             positionKnown = state != null && state.position >= 0
+            updateTransportButtons(hasSession = true)
             lastPosition = state?.position?.coerceAtLeast(0L) ?: 0L
             lastUpdate = state?.lastPositionUpdateTime?.takeIf { it > 0 } ?: SystemClock.elapsedRealtime()
             playbackSpeed = state?.playbackSpeed?.takeIf { it.isFinite() } ?: 1f
@@ -488,6 +510,7 @@ class LauncherActivity : Activity() {
         albumArtUri = null
         playing = false
         positionKnown = false
+        updateTransportButtons(hasSession = false)
         applyScreenAwakePreference()
         updateTitle("No music playing")
         titleView.setTextColor(MUTED)
@@ -690,15 +713,31 @@ class LauncherActivity : Activity() {
         val target = clampPosition(position)
         controller.transportControls.seekTo(target)
         positionKnown = true
+        updateTransportButtons(hasSession = true)
         lastPosition = target
         lastUpdate = SystemClock.elapsedRealtime()
         updateProgress()
     }
 
+    private fun updateTransportButtons(hasSession: Boolean) {
+        val canSeek = hasSession && positionKnown
+        previousButton.isEnabled = hasSession
+        nextButton.isEnabled = hasSession
+        rewindButton.isEnabled = canSeek
+        forwardButton.isEnabled = canSeek
+        previousButton.alpha = if (hasSession) 1f else .38f
+        nextButton.alpha = previousButton.alpha
+        rewindButton.alpha = if (canSeek) 1f else .38f
+        forwardButton.alpha = rewindButton.alpha
+    }
+
     private fun updateNavigationHighlight(activePackage: String?) {
         fun update(button: View, key: String) {
-            val active = preferences.getString(key, null) == activePackage
-            button.setBackgroundResource(if (active) R.drawable.button_active_background else R.drawable.button_background)
+            val active = activePackage != null && preferences.getString(key, null) == activePackage
+            if (button.isSelected != active) {
+                button.isSelected = active
+                button.setBackgroundResource(if (active) R.drawable.button_active_background else R.drawable.button_background)
+            }
         }
         update(leftShortcut, PREF_SHORTCUT_LEFT)
         update(rightShortcut, PREF_SHORTCUT_RIGHT)
@@ -741,18 +780,22 @@ class LauncherActivity : Activity() {
 
     private fun showApps() {
         if (showingApps) return
-        val apps = launchableApps(preferences.getBoolean("hide_gboard", true))
+        val apps = launchableApps(preferences.getBoolean("hide_gboard", true)).map {
+            DrawerApp(it, it.loadLabel(packageManager).toString())
+        }
+        val drawerAdapter = AppDrawerAdapter(apps)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(BACKGROUND)
+            isFocusableInTouchMode = true
         }
         applySystemBarInsets(root, 20, 10, 20, 18)
-        val heading = label("Apps", 25f, TEXT).apply { letterSpacing = .03f }
+        val heading = label("앱", 25f, TEXT).apply { setTypeface(Typeface.DEFAULT, Typeface.BOLD) }
         val close = ImageButton(this).apply {
             setImageResource(R.drawable.close_24)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(13), dp(13), dp(13), dp(13))
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundResource(R.drawable.transport_button_background)
             contentDescription = "닫기"
             setOnClickListener { showHome() }
         }
@@ -762,6 +805,22 @@ class LauncherActivity : Activity() {
             addView(close, LayoutParams(dp(58), dp(58)))
         }
         root.addView(header)
+        val search = EditText(this).apply {
+            hint = "앱 이름 검색"
+            setHintTextColor(MUTED)
+            setTextColor(TEXT)
+            textSize = 16f
+            setSingleLine(true)
+            minimumHeight = dp(48)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setBackgroundResource(R.drawable.app_search_background)
+        }
+        root.addView(search, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        val empty = label("표시할 앱이 없습니다", 14f, MUTED).apply {
+            gravity = Gravity.CENTER
+            visibility = if (apps.isEmpty()) View.VISIBLE else View.GONE
+        }
+        root.addView(empty, LayoutParams(MATCH_PARENT, dp(64)))
         val metrics = resources.displayMetrics
         val availableWidthDp = (metrics.widthPixels / metrics.density).roundToInt() - 40
         val grid = GridView(this).apply {
@@ -769,12 +828,24 @@ class LauncherActivity : Activity() {
             verticalSpacing = dp(10)
             horizontalSpacing = dp(10)
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            adapter = AppDrawerAdapter(apps)
+            adapter = drawerAdapter
         }
         root.addView(grid, LayoutParams(MATCH_PARENT, 0, 1f))
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = text?.toString().orEmpty().trim()
+                drawerAdapter.filter(query)
+                empty.text = if (query.isEmpty()) "표시할 앱이 없습니다" else "검색 결과가 없습니다"
+                empty.visibility = if (drawerAdapter.count == 0) View.VISIBLE else View.GONE
+                grid.setSelection(0)
+            }
+            override fun afterTextChanged(text: Editable?) = Unit
+        })
         showingApps = true
         appsView = root
         setContentView(root)
+        root.requestFocus()
         root.post {
             root.translationY = maxOf(root.height, metrics.heightPixels).toFloat()
             root.animate().translationY(0f).setDuration(280)
@@ -784,6 +855,7 @@ class LauncherActivity : Activity() {
 
     private fun showHome() {
         val closingView = appsView ?: return
+        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(closingView.windowToken, 0)
         val offset = maxOf(closingView.height, resources.displayMetrics.heightPixels)
         closingView.animate().translationY(offset.toFloat()).setDuration(190)
             .setInterpolator(AccelerateInterpolator())
@@ -796,39 +868,57 @@ class LauncherActivity : Activity() {
             }.start()
     }
 
-    private inner class AppDrawerAdapter(private val apps: List<ResolveInfo>) : BaseAdapter() {
-        override fun getCount() = apps.size
-        override fun getItem(position: Int) = apps[position]
+    private data class DrawerApp(val info: ResolveInfo, val name: String)
+
+    private inner class AppDrawerAdapter(private val apps: List<DrawerApp>) : BaseAdapter() {
+        private var visibleApps = apps
+
+        fun filter(query: String) {
+            visibleApps = if (query.isEmpty()) apps else apps.filter { it.name.contains(query, ignoreCase = true) }
+            notifyDataSetChanged()
+        }
+
+        override fun getCount() = visibleApps.size
+        override fun getItem(position: Int) = visibleApps[position]
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val info = getItem(position)
-            val name = info.loadLabel(packageManager)
-            val icon = ImageView(this@LauncherActivity).apply {
-                setImageDrawable(info.loadIcon(packageManager))
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding(dp(9), 0, dp(9), 0)
-            }
-            val caption = label(name.toString(), 10f, TEXT).apply {
-                gravity = Gravity.CENTER
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(2), dp(2), dp(2), 0)
-            }
-            return LinearLayout(this@LauncherActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(8), dp(4), dp(5))
-                setBackgroundResource(R.drawable.button_background)
-                contentDescription = name
-                addView(icon, LayoutParams(MATCH_PARENT, 0, 1f))
-                addView(caption, LayoutParams(MATCH_PARENT, dp(29)))
-                setOnClickListener {
-                    val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                        .setClassName(info.activityInfo.packageName, info.activityInfo.name)
-                    startActivity(launch)
-                    showHome()
-                }
+            val tile = convertView as? AppTile ?: AppTile()
+            tile.bind(getItem(position))
+            return tile
+        }
+    }
+
+    private inner class AppTile : LinearLayout(this@LauncherActivity) {
+        private val icon = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }
+        private val caption = label("", 12f, TEXT).apply {
+            gravity = Gravity.CENTER
+            setLines(2)
+            ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        init {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(8))
+            setBackgroundResource(R.drawable.button_background)
+            addView(icon, LayoutParams(dp(40), dp(40)).apply { bottomMargin = dp(6) })
+            addView(caption, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+
+        fun bind(app: DrawerApp) {
+            icon.setImageDrawable(app.info.loadIcon(packageManager))
+            caption.text = app.name
+            contentDescription = app.name
+            setOnClickListener {
+                val activity = app.info.activityInfo
+                val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(activity.packageName, activity.name)
+                startActivity(launch)
+                showHome()
             }
         }
     }

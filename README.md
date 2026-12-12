@@ -22,8 +22,8 @@ LG V30을 음악 플레이어처럼 쓰기 위한 Android 홈 런처입니다. �
 ## 요구 사항
 
 - Android 6.0 (API 23) 이상
-- Android SDK 35 / JDK 17
-- Gradle 8.10 이상
+- 빌드 환경은 Android SDK 35와 JDK 17을 사용합니다.
+- 앱은 Kotlin 2.1.21과 Android View로 작성했으며, 저장소에 포함된 Gradle Wrapper 8.10.2로 빌드합니다.
 
 음악 앱의 현재 곡과 재생 상태를 표시하고 제어하려면 **알림 접근 권한**을 허용해야 합니다. 사용 가능한 재생 제어와 커스텀 동작은 음악 앱이 제공하는 미디어 세션에 따라 달라집니다.
 
@@ -54,10 +54,6 @@ app/build/outputs/apk/debug/app-debug.apk
 1. 앱을 실행하고 알림 접근 권한을 허용합니다.
 2. 하단 Settings에서 `Player Home을 기본 런처로 사용`을 선택합니다.
 3. Settings의 `음악 앱 선택`에서 사용할 앱을 고르고 해당 앱에서 음악을 재생합니다.
-
-## 향후 계획
-
-- 현재 Java로 작성된 Android 코드를 추후 Kotlin으로 전환합니다.
 
 ## 참고
 
